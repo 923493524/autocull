@@ -1,0 +1,5 @@
+# 核心依赖（默认 YuNet+SFace 引擎，许可干净）
+numpy>=2.0
+opencv-python>=4.9
+rawpy>=0.20
+Pillow>=10.0

@@ -1,0 +1,5 @@
+# 可选依赖（不影响核心流程）
+pillow-heif>=0.16          # HEIC / HEIF 输入
+# buffalo_l 人脸引擎（更强，但权重仅限非商业研究，见 NOTICE.md）
+# insightface>=1.0
+# onnxruntime>=1.20

@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: fetch models (skip if offline)
+        run: python tools/fetch_models.py || echo "::warning::model download skipped"
+      - name: invariants
+        run: python tests/test_invariants.py
+      - name: xmp merge / rollback
+        run: python tests/test_xmp.py
+      - name: end-to-end smoke
+        run: python tests/smoke_e2e.py
