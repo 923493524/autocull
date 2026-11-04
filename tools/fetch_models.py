@@ -12,7 +12,13 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(HERE, "assets")
-BASE = "https://hf-mirror.com/{repo}/resolve/main/{name}"
+# 多源回退：优先官方 HuggingFace，其次国内镜像；可用 AUTOCULL_MODEL_BASE 覆盖
+BASES = [
+    os.environ.get("AUTOCULL_MODEL_BASE", ""),
+    "https://huggingface.co/{repo}/resolve/main/{name}",
+    "https://hf-mirror.com/{repo}/resolve/main/{name}",
+]
+BASES = [b for b in BASES if b]
 
 FILES = [
     ("opencv/face_detection_yunet", "face_detection_yunet_2023mar.onnx", 232589),
@@ -20,6 +26,13 @@ FILES = [
     ("opencv/face_detection_yunet", "LICENSE", 1085),
     ("opencv/face_recognition_sface", "LICENSE", 11358),
 ]
+
+
+def get_multi(repo, name, dst, size):
+    for base in BASES:
+        if get(base.format(repo=repo, name=name), dst, size):
+            return True
+    return False
 
 
 def get(url, dst, size):
@@ -47,7 +60,7 @@ def main():
     ok = 0
     for repo, name, size in FILES:
         dst = os.path.join(ASSETS, "SFACE_LICENSE" if "sface" in repo and name == "LICENSE" else name)
-        if get(BASE.format(repo=repo, name=name), dst, size):
+        if get_multi(repo, name, dst, size):
             ok += 1
     print("\n%d/%d 就绪 → %s" % (ok, len(FILES), ASSETS))
     return 0 if ok == len(FILES) else 1

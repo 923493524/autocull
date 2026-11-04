@@ -33,7 +33,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 # C1 中文界面认"绿色"，英文界面认 Green；verify 两种都算对（D-062）
 GREEN_NAMES = ("绿色", "Green", "green")
 BLUE_NAMES = ("蓝色", "Blue", "blue")
