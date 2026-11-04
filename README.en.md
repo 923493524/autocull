@@ -8,6 +8,13 @@ human only looks at the top 30%.
 `.xmp` files (Capture One / Lightroom / Bridge — backed up first, one-command rollback), or copy/move
 the top N% into a new folder with a manifest and a rollback script.
 
+## Download (Windows, portable)
+
+**[→ Latest release](https://github.com/923493524/autocull/releases/latest)** → unzip → run `autocull-tool.exe`
+
+~118 MB, Python runtime bundled — no Python, no CUDA, no RAW software required. It downloads its two face
+models (~40 MB) on first use. From source: `pip install -r requirements.txt && python tools/fetch_models.py && python -m autocull --help`.
+
 ![GUI](https://gcore.jsdelivr.net/gh/923493524/autocull@02b81340aa54926d738040792f9092c422cb3908/docs/screenshot.png)
 
 ## What it does

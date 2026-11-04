@@ -10,6 +10,13 @@
 | 写星级 | 用 Capture One / Lightroom / Bridge | 照片旁边的 `.xmp`（写前备份，一键回滚） |
 | 搬文件 | 不想装 RAW 软件，只想拿到"前 N%" | 新文件夹 `1_前5% / 2_前15% / 3_前30%` + `_manifest.csv` + 回滚脚本 |
 
+## 下载（Windows，免安装）
+
+**[→ 下载最新版](https://github.com/923493524/autocull/releases/latest)**  → 解压 → 双击 `autocull-tool.exe`
+
+约 118 MB，已内含 Python 运行时，**不需要装 Python / CUDA / RAW 软件**；首次运行前它会自己下两个模型（约 40 MB）。
+不想用现成包也可以源码跑：`pip install -r requirements.txt && python tools/fetch_models.py && python -m autocull --help`。
+
 ![界面](https://gcore.jsdelivr.net/gh/923493524/autocull@02b81340aa54926d738040792f9092c422cb3908/docs/screenshot.png)
 
 命令行和图形界面都有：`python -m autocull …`（八个子命令）或打包版双击打开（选文件夹 → 选比例 → 开始）。
