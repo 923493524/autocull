@@ -10,7 +10,7 @@
 | 写星级 | 用 Capture One / Lightroom / Bridge | 照片旁边的 `.xmp`（写前备份，一键回滚） |
 | 搬文件 | 不想装 RAW 软件，只想拿到"前 N%" | 新文件夹 `1_前5% / 2_前15% / 3_前30%` + `_manifest.csv` + 回滚脚本 |
 
-![界面](https://gcore.jsdelivr.net/gh/923493524/autocull@main/docs/screenshot.png)
+![界面](https://gcore.jsdelivr.net/gh/923493524/autocull@02b81340aa54926d738040792f9092c422cb3908/docs/screenshot.png)
 
 命令行和图形界面都有：`python -m autocull …`（八个子命令）或打包版双击打开（选文件夹 → 选比例 → 开始）。
 

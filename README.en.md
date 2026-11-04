@@ -8,7 +8,7 @@ human only looks at the top 30%.
 `.xmp` files (Capture One / Lightroom / Bridge — backed up first, one-command rollback), or copy/move
 the top N% into a new folder with a manifest and a rollback script.
 
-![GUI](https://gcore.jsdelivr.net/gh/923493524/autocull@main/docs/screenshot.png)
+![GUI](https://gcore.jsdelivr.net/gh/923493524/autocull@02b81340aa54926d738040792f9092c422cb3908/docs/screenshot.png)
 
 ## What it does
 
