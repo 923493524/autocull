@@ -173,7 +173,7 @@ def gui():
 
     q = queue.Queue()
     root = tk.Tk()
-    root.title("autocull · 演唱会选图")
+    root.title("AutoCull · 大批量选片")
     _w, _h = 1060, 740
     try:
         _sw, _sh = root.winfo_screenwidth(), root.winfo_screenheight()
