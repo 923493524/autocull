@@ -53,9 +53,11 @@ def _pick_main(det):
     return max(pool, key=lambda f: (f["bbox"][2] - f["bbox"][0]) * (f["bbox"][3] - f["bbox"][1]))
 
 
-def extract_one(path):
+def extract_one(path, base=None):
     t0 = time.time()
-    out = dict(filename=os.path.basename(path))
+    _name = (os.path.relpath(path, base).replace(os.sep, "/") if base
+             else os.path.basename(path))
+    out = dict(filename=_name)
     im, meta = IM.load_preview(path)
     W, H = im.size
     out.update(w=W, h=H, src=meta["src"])
@@ -154,7 +156,7 @@ def extract_one(path):
     return _clause(out)
 
 
-def run(paths, out_path, resume=True):
+def run(paths, out_path, resume=True, base=None):
     done = set()
     if resume and os.path.exists(out_path):
         for line in open(out_path, encoding="utf-8"):
@@ -162,17 +164,20 @@ def run(paths, out_path, resume=True):
                 done.add(json.loads(line)["filename"])
             except Exception:
                 pass
-    todo = [p for p in paths if os.path.basename(p) not in done]
+    def _nm(p):
+        return (os.path.relpath(p, base).replace(os.sep, "/") if base
+                else os.path.basename(p))
+    todo = [p for p in paths if _nm(p) not in done]
     print("extract: 总 %d，已做 %d，待做 %d" % (len(paths), len(done), len(todo)), flush=True)
     n_err = 0
     t0 = time.time()
     with open(out_path, "a", encoding="utf-8") as f:
         for i, p in enumerate(todo, 1):
             try:
-                r = extract_one(p)
+                r = extract_one(p, base=base)
             except Exception as e:
                 n_err += 1
-                r = dict(filename=os.path.basename(p), error=str(e)[:200])
+                r = dict(filename=_nm(p), error=str(e)[:200])
                 print("  ERR", os.path.basename(p), str(e)[:120], flush=True)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()

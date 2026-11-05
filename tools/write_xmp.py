@@ -55,13 +55,15 @@ def _write(plan, S, bak, a):
         xp = os.path.join(S, stem + ".xmp")
         old = ""
         if os.path.exists(xp):
-            d = os.path.join(bak, os.path.basename(xp))
+            d = os.path.join(bak, stem + ".xmp")   # 备份镜像子目录结构
             if not os.path.exists(d):
+                os.makedirs(os.path.dirname(d), exist_ok=True)
                 shutil.copy2(xp, d)
             # 重要：无论本次是否新备份，只要 backup 里有，就要登记进 restore 列表。
             # 否则重跑一次（backup 已存在）会生成"只删不还原"的回滚脚本。
-            if os.path.exists(d) and d not in backed:
-                backed.append(d)
+            _rel = os.path.relpath(d, bak).replace(os.sep, "/")
+            if os.path.exists(d) and _rel not in backed:
+                backed.append(_rel)
             old = open(xp, encoding="utf-8", errors="ignore", newline="").read()
             if xmp.has_adjustments(old):
                 adj += 1
@@ -72,7 +74,7 @@ def _write(plan, S, bak, a):
                         strip_old=bool(getattr(a, "strip_old", False)))
         with open(xp, "w", encoding="utf-8", newline="") as f:
             f.write(new)
-        made.append(xp)
+        made.append(os.path.relpath(xp, S).replace(os.sep, "/"))
 
     # 回滚脚本
     CO = os.path.join(S, "_cull_out")
@@ -87,17 +89,22 @@ MADE = __MADE__
 BACKED = __BACKED__
 # 1) 删掉本次新建的
 n = 0
-for p in MADE:
+for r in MADE:
+    p = os.path.join(S, r)
     if os.path.exists(p):
         os.remove(p); n += 1
 print('删除 ' + str(n))
 # 2) 还原备份的
 m = 0
-for d in BACKED:
-    shutil.copy2(d, os.path.join(S, os.path.basename(d))); m += 1
+for r in BACKED:
+    d = os.path.join(BAK, r)
+    t = os.path.join(S, r)
+    if os.path.dirname(t):
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+    shutil.copy2(d, t); m += 1
 print('还原 ' + str(m))
 # 不变量（D-027）：备份目录里实际可还原的文件数，必须等于登记的备份数，否则就是"只删不还原"
-expect = sum(1 for p in MADE if os.path.exists(os.path.join(BAK, os.path.basename(p))))
+expect = sum(1 for r in MADE if os.path.exists(os.path.join(BAK, r)))
 assert expect == len(BACKED), (
     '备份目录里有 %d 个可还原文件，却只登记了 %d 个——拒绝回滚' % (expect, len(BACKED)))
 assert n + m > 0, '什么都没做：既没删除也没还原，检查参数'

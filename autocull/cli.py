@@ -33,7 +33,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
-VERSION = "1.4.8"
+VERSION = "1.4.9"
 # C1 中文界面认"绿色"，英文界面认 Green；verify 两种都算对（D-062）
 GREEN_NAMES = ("绿色", "Green", "green")
 BLUE_NAMES = ("蓝色", "Blue", "blue")
@@ -115,6 +115,18 @@ def _taste():
         return "?"
 
 
+def _n_xmp(d):
+    """目录（含子目录）里 .xmp 的个数：递归批次里备份是镜像子目录的。"""
+    return sum(1 for _, _, fs in os.walk(d) for f in fs if f.lower().endswith(".xmp"))
+
+
+def state_recurse(st):
+    """这批是不是按递归口径抽的特征：顶层优先，兼容只记在 steps.extract 里的旧 state。"""
+    if "recurse" in st:
+        return bool(st["recurse"])
+    return bool(((st.get("steps") or {}).get("extract") or {}).get("recurse"))
+
+
 def _stamp(shoot, step, ok=True, **kw):
     st = load_state(shoot)
     st.setdefault("shoot", shoot)
@@ -123,6 +135,8 @@ def _stamp(shoot, step, ok=True, **kw):
     d = {"ok": ok, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
     d.update(kw)
     st["steps"][step] = d
+    if "recurse" in kw:              # 顶层也记一份：state/verify 要按同一口径找文件
+        st["recurse"] = bool(kw["recurse"])
     save_state(shoot, st)
     return st
 
@@ -151,23 +165,49 @@ def _run_py(args, out, env_extra=None, tag=""):
     return p.wait()
 
 
-def photo_list(shoot):
-    """批次根目录一层的照片：RAW + 普通图片（JPG/PNG/TIFF/HEIC，M6）。
+_SKIP_DIRS = ("_cull_out", "review", "sparse", "index", "top30")
+
+
+def _skip_dir(name):
+    """递归时要跳过的子目录：我们自己的产物、隐藏目录、moveout 的分档目录（1_前5%…）。"""
+    if name.startswith("."):
+        return True
+    if name in _SKIP_DIRS or name.startswith("_cull_out"):
+        return True
+    head = name.split("_")[0]
+    return len(head) == 1 and head.isdigit()
+
+
+def _walk_photos(shoot):
+    for root, dirs, files in os.walk(shoot):
+        dirs[:] = sorted(d for d in dirs if not _skip_dir(d))
+        for fn in sorted(files):
+            yield os.path.join(root, fn)
+
+
+def photo_list(shoot, recurse=False):
+    """批次里的照片：默认只看根目录一层；recurse=True 时递归子目录（--recurse）。
 
     RAW+JPEG 双拍（同名的 .ARW/.JPG）只保留 RAW：JPG 是相机生成的边车预览，
     对它再写一份星级只会在 C1 里多出一张重复照片。
+    递归时 filename 用**相对路径**（子目录/文件名），否则不同子目录里的同名照片会互撞。
     """
     from autocull.imaging import ALL_EXT, RAW_EXT
-    fs = [p for p in glob.glob(os.path.join(shoot, "*"))
-          if os.path.splitext(p)[1].lower() in ALL_EXT]
-    stems = {os.path.splitext(os.path.basename(p))[0].lower()
-             for p in fs if os.path.splitext(p)[1].lower() in RAW_EXT}
+    src = list(_walk_photos(shoot)) if recurse else glob.glob(os.path.join(shoot, "*"))
+    fs = [p for p in src if os.path.splitext(p)[1].lower() in ALL_EXT]
+
+    def _key(p):
+        rel = os.path.relpath(p, shoot).replace(os.sep, "/")
+        return (os.path.dirname(rel).lower(),
+                os.path.splitext(os.path.basename(p))[0].lower())
+    stems = {_key(p) for p in fs if os.path.splitext(p)[1].lower() in RAW_EXT}
     fs = [p for p in fs
-          if os.path.splitext(p)[1].lower() in RAW_EXT
-          or os.path.splitext(os.path.basename(p))[0].lower() not in stems]
+          if os.path.splitext(p)[1].lower() in RAW_EXT or _key(p) not in stems]
+
     def fr(p):
         m = re.findall(r"(\d+)", os.path.splitext(os.path.basename(p))[0])
-        return (int(m[-1]) if m else 10 ** 9, os.path.basename(p))
+        rel = os.path.relpath(p, shoot).replace(os.sep, "/")
+        return (int(m[-1]) if m else 10 ** 9, rel)
     return sorted(fs, key=fr)
 
 
@@ -333,10 +373,10 @@ def _score(f):
 
 
 # ---------------------------------------------------------------- extract
-def do_extract(shoot, out, force=False):
+def do_extract(shoot, out, force=False, recurse=False):
     from autocull import feat
     os.makedirs(bdir(shoot), exist_ok=True)
-    fs = photo_list(shoot)
+    fs = photo_list(shoot, recurse=recurse)
     if not fs:
         out("✗ 目录里没有照片（支持 RAW 与 JPG/PNG/TIFF/HEIC）：%s" % shoot)
         return 1
@@ -345,7 +385,7 @@ def do_extract(shoot, out, force=False):
         os.rename(fp, fp + ".bak_" + time.strftime("%H%M%S"))
         out("（--force：旧的 feat.jsonl 已改名为 .bak）")
     t0 = time.time()
-    feat.run(fs, fp, resume=True)
+    feat.run(fs, fp, resume=True, base=shoot if recurse else None)
     # 失败清单
     bad = []
     n = 0
@@ -366,7 +406,7 @@ def do_extract(shoot, out, force=False):
     if bad:
         out("失败清单：%s（前 3 条：%s）" % (fcsv, "; ".join("%s %s" % b for b in bad[:3])))
     _stamp(shoot, "extract", ok=(len(bad) == 0), n=n, failed=len(bad),
-           seconds=round(time.time() - t0, 1))
+           seconds=round(time.time() - t0, 1), recurse=bool(recurse))
     return 0 if n - len(bad) >= 0.99 * len(fs) else 2
 
 
@@ -538,12 +578,12 @@ def pick_bak(shoot):
     宁可每次新建一份自己命名的目录。
     """
     bk = ((load_state(shoot).get("steps") or {}).get("apply") or {}).get("backup") or ""
-    if bk and os.path.isdir(bk) and glob.glob(os.path.join(bk, "*xmp")):
+    if bk and os.path.isdir(bk) and _n_xmp(bk):
         return bk, ""
     bak = os.path.join(bdir(shoot), "xmp_backup")
     if os.path.isdir(bak):
         subs = sorted(d for d in glob.glob(os.path.join(bak, "*"))
-                      if os.path.isdir(d) and glob.glob(os.path.join(d, "*xmp")))
+                      if os.path.isdir(d) and _n_xmp(d))
         if subs:
             return subs[-1], "取最新的分次备份：%s" % os.path.basename(subs[-1])
         return bak, ""
@@ -551,9 +591,9 @@ def pick_bak(shoot):
     # （批次A before_v18_full 就是这样；批次B的 before_v4/v5/v7/v8/v15 不是）。
     v18 = [d for d in glob.glob(os.path.join(shoot, "_cull_out", "xmp_backup*"))
            if os.path.isdir(d) and "before_v18" in os.path.basename(d).lower()
-           and glob.glob(os.path.join(d, "*xmp"))]
+           and _n_xmp(d)]
     if v18:
-        best = max(sorted(v18), key=lambda d: len(glob.glob(os.path.join(d, "*xmp"))))
+        best = max(sorted(v18), key=lambda d: _n_xmp(d))
         return best, "沿用 v18 备份：%s" % os.path.basename(best)
     fresh = os.path.join(shoot, "_cull_out",
                          "xmp_backup_before_v18_" + time.strftime("%Y%m%d_%H%M"))
@@ -578,7 +618,11 @@ def do_verify(shoot, out=print):
         want[fn] = (int(r["rating"]), r["tier"], str(r.get("green", "")).strip(),
                     str(r.get("blue", "")).strip())
         want_stem[os.path.splitext(fn)[0]] = fn
-    xmps = glob.glob(os.path.join(shoot, "*.xmp"))
+    _rec = state_recurse(load_state(shoot))
+    if _rec:
+        xmps = [p for p in _walk_photos(shoot) if p.lower().endswith(".xmp")]
+    else:
+        xmps = glob.glob(os.path.join(shoot, "*.xmp"))
     bak, _ = pick_bak(shoot)          # 与写入时同一套选择规则
     st = load_state(shoot)
     stripped = bool(st.get("steps", {}).get("apply", {}).get("strip_old"))
@@ -587,8 +631,11 @@ def do_verify(shoot, out=print):
     n_green, bad_green = 0, []
     n_blue, bad_blue = 0, []
     for fn in xmps:
+        if not os.path.exists(fn):
+            continue
         n += 1
-        base = os.path.splitext(os.path.basename(fn))[0]
+        rel = os.path.relpath(fn, shoot).replace(os.sep, "/")
+        base = os.path.splitext(rel)[0]
         txt = open(fn, encoding="utf-8", errors="replace").read()
         try:
             root = ET.fromstring(txt)
@@ -630,7 +677,7 @@ def do_verify(shoot, out=print):
                 bad_green.append((base, gl))
         elif gl in GREEN_NAMES or gl in BLUE_NAMES:
             bad_green.append((base, "不该带色"))
-        b = os.path.join(bak, os.path.basename(fn))
+        b = os.path.join(bak, rel)
         if os.path.exists(b):
             tb = open(b, encoding="utf-8", errors="replace").read()
             if stripped:
@@ -650,7 +697,7 @@ def do_verify(shoot, out=print):
         out("[D] 标色：应标绿 %d（不符 %d）｜ 应标蓝 %d（不符 %d）"
             % (n_green, len(bad_green), n_blue, len(bad_blue)))
     if os.path.isdir(bak):
-        nb = len(glob.glob(os.path.join(bak, "*.xmp")))
+        nb = _n_xmp(bak)
         if nb:
             out("[C] 与备份比对（%d 个）：%s ｜ crs 调整块变化 %d"
                 % (nb, ("旧体系标签残留 %d" % dhist) if stripped
@@ -692,7 +739,9 @@ def do_state(shoot, out=print):
     st = load_state(shoot)
     out("批次：%s" % shoot)
     out("品味：%s ｜ 记录版本：%s" % (_taste(), st.get("version", "—")))
-    out("照片：%d 张" % len(photo_list(shoot)))
+    _rec0 = state_recurse(st)
+    out("照片：%d 张%s" % (len(photo_list(shoot, recurse=_rec0)),
+                          "（含子文件夹）" if _rec0 else ""))
 
     # 备份：与写入/校验同一套选择规则（避免"显示无备份"或指错目录）
     bak, _note = pick_bak(shoot)
@@ -703,7 +752,7 @@ def do_state(shoot, out=print):
                     ("备份 xmp_backup", bak),
                     ("失败 failed.csv", os.path.join(bdir(shoot), "failed.csv"))):
         if os.path.isdir(p):
-            out("  %-18s %d 个文件%s" % (name, len(glob.glob(os.path.join(p, "*xmp"))), bak_note))
+            out("  %-18s %d 个文件%s" % (name, _n_xmp(p), bak_note))
         elif os.path.exists(p):
             out("  %-18s 有（%.1f KB）" % (name, os.path.getsize(p) / 1024.0))
         else:
@@ -725,9 +774,10 @@ def do_state(shoot, out=print):
 # ---------------------------------------------------------------- run
 def do_run(shoot, out, picks="", apply_xmp=False, yes=False, force=False, strip_old=False,
            cut_at=0.0, force_nonhuman=False,
-           scene="auto", no_cap=False, visible_pct=0.0):
+           scene="auto", no_cap=False, visible_pct=0.0, recurse=False):
     st = load_state(shoot)
     steps = st.get("steps", {})
+    recurse = bool(recurse or state_recurse(st))
     out("=" * 60)
     out("autocull v%s ｜ 品味 %s" % (VERSION, _taste()))
     out("批次：%s" % shoot)
@@ -738,7 +788,7 @@ def do_run(shoot, out, picks="", apply_xmp=False, yes=False, force=False, strip_
     _ex0 = steps.get("extract", {})
     if not force and _ex0.get("ok"):
         try:
-            _cur = len(photo_list(shoot))
+            _cur = len(photo_list(shoot, recurse=recurse))
         except Exception:
             _cur = -1
         if _cur >= 0 and _ex0.get("n") not in (None, _cur):
@@ -746,7 +796,7 @@ def do_run(shoot, out, picks="", apply_xmp=False, yes=False, force=False, strip_
             force = True
     if force or not (steps.get("extract", {}).get("ok")):
         out("\n[1/3] 抽取特征")
-        rc = do_extract(shoot, out, force=force)
+        rc = do_extract(shoot, out, force=force, recurse=recurse)
         if rc == 1:
             return 1
         if rc == 2:
@@ -818,6 +868,8 @@ def main(argv=None):
                        help="可见比例（%%）：10/20/30/40/50，三档按 5:10:15 等比缩放（D-074）")
         p.add_argument("--cut-at", type=float, default=0.0, dest="cut_at",
                        help="目录切点：占排序池比例（0–1），此线以下判 1★（D-064）")
+        p.add_argument("--recurse", action="store_true",
+                       help="连子文件夹一起选（默认只看照片所在这一层）；子目录照片按相对路径记录")
         p.add_argument("--force-nonhuman", action="store_true", dest="force_nonhuman",
                        help="人像占比过低时仍然写星（D-069；自担风险，仍可 rollback）")
         p.add_argument("--face-engine", default="", dest="face_engine",
@@ -924,9 +976,10 @@ def main(argv=None):
                           no_cap=getattr(a, "no_cluster_cap", False),
                           force_nonhuman=getattr(a, "force_nonhuman", False),
                           cut_at=getattr(a, "cut_at", 0.0) or 0.0,
-                          visible_pct=getattr(a, "visible_pct", 0.0) or 0.0)
+                          visible_pct=getattr(a, "visible_pct", 0.0) or 0.0,
+                          recurse=getattr(a, "recurse", False))
         if a.cmd == "extract":
-            return do_extract(shoot, out, force=a.force)
+            return do_extract(shoot, out, force=a.force, recurse=getattr(a, "recurse", False))
         if a.cmd == "score":
             sc = a.scene
             if sc and sc.lower() == "auto":

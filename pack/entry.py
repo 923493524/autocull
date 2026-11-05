@@ -64,7 +64,7 @@ FACE = os.environ.get("AUTOCULL_PACK_FACE", "yunet")  # 自用包里可以改成
 
 
 def pipeline(shoot, dest="", mode="move", flat=False, deep=False, q=None,
-             xmp=False, strip_old=False, pct=30):
+             xmp=False, strip_old=False, pct=30, recurse=False):
     """跑完整流程，返回 0/1。q 给了就把日志塞队列。
 
     xmp=True  自用形态：就地写 XMP 星级（Capture One 读），不动照片
@@ -78,6 +78,8 @@ def pipeline(shoot, dest="", mode="move", flat=False, deep=False, q=None,
     argv = ["run", shoot, "--face-engine", FACE]
     if pct:
         argv += ["--visible-pct", str(int(pct))]
+    if recurse:
+        argv.append("--recurse")
     rc = cli.main(argv)
     if rc not in (0, None):
         return rc
@@ -114,11 +116,13 @@ def run_cli(args):
     ap.add_argument("--xmp", action="store_true", help="就地写 XMP 星级（自己用 C1），不搬照片")
     ap.add_argument("--strip-old", action="store_true", help="同时清掉旧体系标签（配合 --xmp）")
     ap.add_argument("--pct", type=int, default=30, help="可见比例（%%）：10/20/30/40/50，默认 30")
+    ap.add_argument("--recurse", action="store_true", help="连子文件夹一起选")
     a = ap.parse_args([shoot] + rest)
     if a.xmp:
         return pipeline(a.shoot, a.dest, "move", a.flat, a.deep,
-                        xmp=True, strip_old=a.strip_old, pct=a.pct)
-    return pipeline(a.shoot, a.dest, "copy" if a.copy else "move", a.flat, a.deep, pct=a.pct)
+                        xmp=True, strip_old=a.strip_old, pct=a.pct, recurse=a.recurse)
+    return pipeline(a.shoot, a.dest, "copy" if a.copy else "move", a.flat, a.deep,
+                    pct=a.pct, recurse=a.recurse)
 
 
 def _help_text():
@@ -242,10 +246,13 @@ def gui():
     # ---------- ① 照片文件夹 ----------
     ttk.Label(p1, text="① 照片文件夹", style="Sec.TLabel").grid(
         row=1, column=0, columnspan=3, sticky="w", padx=18, pady=(12, 0))
-    ttk.Label(p1, text="这一场所有 ARW / JPG 所在目录（只看这一层，不含子文件夹）",
+    ttk.Label(p1, text="这一场所有 ARW / JPG 所在目录（默认只看这一层；子文件夹里的照片要勾上右边「含子文件夹」）",
               style="Hint.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", padx=18)
     v_shoot = tk.StringVar(value=os.environ.get("AUTOCULL_GUI_PRE", ""))
-    entry_row(p1, 3, v_shoot, "选照片所在文件夹")
+    _srow = entry_row(p1, 3, v_shoot, "选照片所在文件夹")
+    v_rec = tk.BooleanVar(value=False)
+    ttk.Checkbutton(_srow, text="含子文件夹", variable=v_rec).grid(
+        row=0, column=2, padx=(10, 0))
 
     # ---------- ② 输出方式 ----------
     ttk.Label(p1, text="② 输出方式", style="Sec.TLabel").grid(
@@ -398,7 +405,7 @@ def gui():
             sys.stdout = sys.stderr = _Tee(q)
             try:
                 rc = pipeline(shoot, v_dest.get().strip(), mode, False, v_deep.get(), q,
-                              xmp=(mode == "xmp"), pct=pct)
+                              xmp=(mode == "xmp"), pct=pct, recurse=v_rec.get())
                 q.put(("done", rc))
             except Exception:
                 q.put(("log", "\n出错了：\n" + traceback.format_exc()))

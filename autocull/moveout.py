@@ -88,9 +88,11 @@ def run(shoot, dest="", tiers="", mode="move", by_tier=True, include_deep=False,
             bad.append((name, "源文件不存在"))
             continue
         sub = NAMES.get(r["tier"], SUBNAME.get(r["tier"], r["tier"])) if by_tier else ""
-        tdir = os.path.join(dest, sub)
+        # 递归批次里 name 形如 "子目录/xxx.ARW"：目标里保留同样的子目录，避免同名互撞
+        _sub_dir = os.path.dirname(name)
+        tdir = os.path.join(dest, sub, _sub_dir) if _sub_dir else os.path.join(dest, sub)
         os.makedirs(tdir, exist_ok=True)
-        dst = os.path.join(tdir, name)
+        dst = os.path.join(tdir, os.path.basename(name))
         if os.path.exists(dst):
             bad.append((name, "目标已存在"))
             continue

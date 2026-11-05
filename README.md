@@ -79,6 +79,7 @@ python -m autocull rollback "D:/PHOTO/<批次>" --yes
 | `--scene concert|portrait|event|landscape|generic|auto` | 场景档案；判不准就用 `generic` |
 | `--face-engine yunet|buffalo` | 人脸引擎；`buffalo` 更快更强但许可受限 |
 | `--deep`（moveout）/ 蓝色标签 | 补捞尾段精选 |
+| `--recurse` | 连子文件夹一起选（默认只看根目录这一层）；照片会按「子目录/文件名」记录，星级仍写在各自照片旁边 |
 | `--force-nonhuman` | 无主体批次（风景/产品）解锁写星 |
 
 其它子命令：`budget`（看 N 张能覆盖多少比例）、`compare`（同一批两次结果的 A/B）、
