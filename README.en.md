@@ -15,7 +15,7 @@ the top N% into a new folder with a manifest and a rollback script.
 ~118 MB, Python runtime bundled — no Python, no CUDA, no RAW software required. It downloads its two face
 models (~40 MB) on first use. From source: `pip install -r requirements.txt && python tools/fetch_models.py && python -m autocull --help`.
 
-![GUI](https://gcore.jsdelivr.net/gh/923493524/autocull@38d383debf5604584b6f4aec2ce294c19babb066/docs/screenshot.png)
+![GUI](https://gcore.jsdelivr.net/gh/923493524/autocull@5d2b8d40ad9d0f6f076284691de3885a342da268/docs/screenshot.png)
 
 ## What it does
 
