@@ -17,7 +17,7 @@
 约 118 MB，已内含 Python 运行时，**不需要装 Python / CUDA / RAW 软件**；首次运行前它会自己下两个模型（约 40 MB）。
 不想用现成包也可以源码跑：`pip install -r requirements.txt && python tools/fetch_models.py && python -m autocull --help`。
 
-![界面](https://gcore.jsdelivr.net/gh/923493524/autocull@02b81340aa54926d738040792f9092c422cb3908/docs/screenshot.png)
+![界面](https://gcore.jsdelivr.net/gh/923493524/autocull@38d383debf5604584b6f4aec2ce294c19babb066/docs/screenshot.png)
 
 命令行和图形界面都有：`python -m autocull …` 或打包版双击打开（选文件夹 → 选交付方式 → 选看多少 → 开始）。
 
