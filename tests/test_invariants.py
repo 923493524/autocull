@@ -247,6 +247,70 @@ check("0★→5★ 算升（我们埋没了）", ("a.ARW", 0, 5) in _u2, _u2)
 check("1★→4★ 算升（我们误删了）", ("b.ARW", 1, 4) in _u2, _u2)
 check("0★→2★ 不算（0★ 是没给你看，不是判断）", _L.classify({"a.ARW": 0}, {"a.ARW": 2})[3] == 1)
 
+print("[T14] 脸好不好看（facerank）：混合、方向、缺失量")
+from autocull import facerank as _FR
+_pool = ["a.ARW", "b.ARW", "c.ARW"]
+_fx = {
+    "a.ARW": {"f_eye_px": 90, "fc_ten": 0.002, "g_ten": 0.002, "fc_blk_ratio": 3, "fc_aniso": 0.2},
+    "b.ARW": {"f_eye_px": 60, "fc_ten": 0.001, "g_ten": 0.001, "fc_blk_ratio": 8, "fc_aniso": 0.5},
+    "c.ARW": {"f_eye_px": 30, "fc_ten": 0.0005, "g_ten": 0.0005, "fc_blk_ratio": 20, "fc_aniso": 0.9},
+}
+_sc = _FR.score(_fx, _pool)
+check("眼大/脸锐/逆指标小的排第一", _sc["a.ARW"] > _sc["b.ARW"] > _sc["c.ARW"], _sc)
+check("分值落在 0..1", all(0.0 <= v <= 1.0 for v in _sc.values()), _sc)
+_bl = _FR.blend(_fx, _pool, {"a.ARW": 0, "b.ARW": 100, "c.ARW": 50}, w=0.0)
+check("w=0 时退化成 E_rank", _bl["b.ARW"] == 100 and _bl["a.ARW"] == 0, _bl)
+_bl2 = _FR.blend(_fx, _pool, {"a.ARW": 0, "b.ARW": 100, "c.ARW": 50}, w=1.0)
+check("w=1 时只看脸尺子（a 反超 b）", _bl2["a.ARW"] > _bl2["b.ARW"], _bl2)
+check("缺一半量仍给值", len(_FR.score({"a.ARW": {"f_eye_px": 50}, "b.ARW": {"f_eye_px": 10}}, ["a.ARW", "b.ARW"])) == 2)
+check("空池不炸", _FR.score(_fx, []) == {})
+from autocull import config as _CFG
+check("配置默认 4★/3★/2★ 都标绿", tuple(_CFG.TIERMARK["ratings"]) == (4, 3, 2), _CFG.TIERMARK)
+check("脸尺子默认权重 0.30", abs(float(_CFG.FACE["w"]) - 0.30) < 1e-9, _CFG.FACE)
+
+print("[T16] 续跑的已完成集合（feat._done_names）：失败行不算完成")
+import json
+import tempfile as _tf
+from autocull import feat as _FT
+_d = _tf.mkdtemp()
+_fp = os.path.join(_d, "f.jsonl")
+_NL = chr(10)
+with open(_fp, "w", encoding="utf-8") as _fh:
+    _fh.write(json.dumps({"filename": "a.ARW", "g_ten": 0.001}) + _NL)
+    _fh.write(json.dumps({"filename": "b.ARW", "error": "CUDA failure 700"}) + _NL)
+    _fh.write("not json" + _NL)
+_done = _FT._done_names(_fp)
+check("成功行算已完成、失败行不算", _done == {"a.ARW"}, _done)
+check("文件不存在时给空集", _FT._done_names(os.path.join(_d, "nope.jsonl")) == set())
+check("faces 能重建会话（CUDA 崩了靠它恢复）", callable(_FR and __import__("autocull.faces", fromlist=["x"]).reset),
+      "")
+import shutil as _sh
+_sh.rmtree(_d, ignore_errors=True)
+
+print()
+print("[T15] 简单四档（simple）：全批比例 + 每簇名额与簇大小相称")
+from autocull import simple as _SM
+# 池：A 簇 20 张、B 簇 2 张、C 簇 1 张，排序按池内顺序（越前越好）
+_pool2 = ["A%02d.ARW" % i for i in range(20)] + ["B%02d.ARW" % i for i in range(2)] + ["C00.ARW"]
+_lab2 = {n: n[0] for n in _pool2}
+_bd, _bi = _SM.bands(_pool2, _lab2, n4=8, n3end=16, quota=dict(frac=0.35, lo=1, hi=8))
+check("4★ 张数与目标一致", sum(1 for v in _bd.values() if v == 4) == 8, _bi["got4"])
+check("3★ 张数与目标一致", sum(1 for v in _bd.values() if v == 3) == 8, _bi["got3"])
+_cA = sum(1 for n in _pool2 if n[0] == "A" and _bd[n] == 4)
+_cB = sum(1 for n in _pool2 if n[0] == "B" and _bd[n] == 4)
+check("大簇 20 张拿到 7 个名额、2 张的小簇只给 1 个", _cA == 7 and _cB == 1, (_cA, _cB))
+check("没进 4★/3★ 的都是 0（不能漏成 atmos）", all(_bd[n] in (4, 3, 0) for n in _pool2))
+check("每个池成员都在 band 里", len(_bd) == len(_pool2))
+_bd2, _bi2 = _SM.bands(_pool2, _lab2, n4=8, n3end=16, quota=None, enabled=False)
+_cA2 = sum(1 for n in _pool2 if n[0] == "A" and _bd2[n] == 4)
+check("关掉配额就按排序直取（同一簇可以占满）", _cA2 == 8, _cA2)
+_bd3, _bi3 = _SM.bands([], {}, n4=5, n3end=9)
+check("空池不炸", _bd3 == {} and _bi3["got4"] == 0)
+_bd4, _bi4 = _SM.bands(_pool2, _lab2, n4=999, n3end=999, quota=dict(frac=0.35, lo=1, hi=8))
+check("名额超过池子时不会多出来、也不死循环", len(_bd4) == len(_pool2), len(_bd4))
+_caps = _SM.caps_of({"big": 20, "small": 2, "huge": 40}, dict(frac=0.35, lo=1, hi=8))
+check("簇上限夹在 [lo, hi]", _caps["huge"] == 8 and _caps["small"] == 1, _caps)
+
 print()
 
 if FAIL:

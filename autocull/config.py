@@ -13,7 +13,7 @@
 
 改这里 = 改品味。改完必须：① 跑 tools/selftest.py ② 跑 python -m autocull regress。
 """
-TASTE_VERSION = "taste_v3"          # 2026-11-03：加场景档案层（M1），concert 数字不变
+TASTE_VERSION = "taste_v4"          # 2026-12-04：排序加入"脸好不好看"尺子（D-085，w=0.30）
 PROFILE = "concert"                 # 当前生效的档案（profiles.apply 会改写）
 
 # ---------------- 两套权重（一轮排除 / 二轮排序）----------------
@@ -87,8 +87,30 @@ BURST = dict(enabled=True)
 # 改成档内换尺子（眼睛 5 量 + 全图锐度 2 量等权分位）→ 档内 AUC 0.699，
 # 前 40% 覆盖 66% 的好片。档位一张不动，只给"先看哪几张"打 C1 绿标签。
 # 3★ 与 2★ 都标：批次C新分层 3★ 档内 0.751（E_rank 0.729）、2★ 档内 0.633（E_rank 0.334）。
-# 4★ 档不标：只有 100–425 张，用户整档会看完；1★/0★ 不看。
-TIERMARK = dict(enabled=True, pct=0.40, ratings=(3, 2), label="绿色")
+# 4★ 也标（D-085）：用户实测"3★绿 比 4★ 更好看"，说明 4★ 内也需要指出先看哪些；
+# 4★ 只 100–300 张，标前 40% 不增加总工作量。1★/0★ 不看，不标。
+TIERMARK = dict(enabled=True, pct=0.40, ratings=(4, 3, 2), label="绿色")
+
+# ---------------- 简化分档（D-086）----------------
+# 用户 m08063："不想要分太复杂的组别"。
+# True = 只留四种状态：4★先看（前 5%）/ 3★接着看（5–30%）/ 1★建议删 / 0★不看（含氛围）。
+#   · 原 3★（5–15%）与 2★（15–30%）合并成 3★；
+#   · 不标绿、不标蓝（TIERMARK / DEEP 在简单模式下不生效，数字保留可随时恢复）；
+#   · 手选 5★ 仍只在显式给 --picks 时出现。
+# False = 回到 v1.5.0 的 5 档 + 绿/蓝。
+# promote：把 3★ 档里「脸最好看」的前 40%（tierrank 尺子，即原来绿标的同一批）提进 4★。
+# 用户 m08111「把之前的三星绿色加紧 4星」——厦门实测：4★ 286 → 1099 张，
+# 眼像素中位 54.9→55.5（整体观感不掉），手选覆盖 5.9%→22.2%。0 = 不提升。
+# 简单四档（D-086/D-088）：档位按**全批百分比**给，且连拍簇名额与簇大小相称。
+# top4 = 4★ 占全批比例（0.20 = 前 20%）；band3 = 3★ 的带宽（20–40%）。
+# quota：每簇上限 = 簇张数 × frac，夹在 [lo, hi] —— 大簇多选、小簇少选（用户 m08184）。
+SIMPLE = dict(enabled=True, top4=0.20, band3=0.20,
+              quota=dict(enabled=True, frac=0.35, lo=1, hi=8))
+
+# ---------------- 脸好不好看（D-085）----------------
+# 排序分 = (1-w)*E_rank + w*100*脸尺子。w=0.30 是三批（厦门/批次B/批次A）都不亏的点：
+#   AUC 0.6411→0.6616 / 0.6426→0.6827 / 0.7381→0.7524（详见 autocull/facerank.py 头注释）。
+FACE = dict(enabled=True, w=0.30)
 
 # ---------------- 尾段精选 = 蓝色（D-067）----------------
 # 用户要求"一切在 C1 里用星级/标色搞定，不要另起文件夹"。
@@ -123,7 +145,7 @@ QUOTA = dict(
 _FACTORY = dict(
     ANCHORS=dict(ANCHORS), ATM=dict(ATM), W_GATE=dict(W_GATE), W_RANK=dict(W_RANK),
     W_LEAD_RANK=W_LEAD_RANK, W_LIGHT=W_LIGHT, TIERS=dict(TIERS), RULES=dict(RULES, atmos_hot=dict(RULES["atmos_hot"])),
-    ATMOS_AREA=ATMOS_AREA, ATMOS_STARS=ATMOS_STARS, QUOTA=dict(QUOTA), PEN=dict(PEN), BURST=dict(BURST), TIERMARK=dict(TIERMARK), DEEP=dict(DEEP),
+    ATMOS_AREA=ATMOS_AREA, ATMOS_STARS=ATMOS_STARS, QUOTA=dict(QUOTA), PEN=dict(PEN), BURST=dict(BURST), TIERMARK=dict(TIERMARK), DEEP=dict(DEEP), FACE=dict(FACE), SIMPLE=dict(SIMPLE),
     CLUSTER=dict(CLUSTER, cap=dict(CLUSTER["cap"])),
 )
 
@@ -147,4 +169,4 @@ def snapshot():
     """给报告用：一份自描述的品味快照。"""
     return dict(version=TASTE_VERSION, profile=PROFILE, w_gate=W_GATE, w_rank=W_RANK,
                 w_lead=W_LEAD_RANK, w_light=W_LIGHT, quota=QUOTA, atmos_area=ATMOS_AREA,
-                atmos_stars=ATMOS_STARS, rules=RULES, tiers=TIERS, cluster=CLUSTER, pen=PEN, tiermark=TIERMARK, deep=DEEP)
+                atmos_stars=ATMOS_STARS, rules=RULES, tiers=TIERS, cluster=CLUSTER, pen=PEN, tiermark=TIERMARK, deep=DEEP, face=FACE, simple=SIMPLE)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""autocull · 交付形态 B：把「前 30%」搬到新文件夹（给不用 Capture One 的人）。
+"""autocull · 交付形态 B：把「精选（4★+3★，默认前 40%）搬到新文件夹（给不用 Capture One 的人）。
 
 与写 XMP 的区别：
   * 写 XMP = 原地不动，靠星级筛（我们自己的用法，D-035）
@@ -60,7 +60,7 @@ def run(shoot, dest="", tiers="", mode="move", by_tier=True, include_deep=False,
     if not picked:
         out("✗ 分层表里没有可交付的档位")
         return 1
-    dest = os.path.abspath(dest or os.path.join(shoot, "_cull_out", "top30"))
+    dest = os.path.abspath(dest or os.path.join(shoot, "_cull_out", "精选"))
 
     per = {}
     for r in picked:

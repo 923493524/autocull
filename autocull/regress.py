@@ -153,10 +153,11 @@ def main(only="", update=False, verbose=False):
             npass += 1
             print("  ✓ 通过（%s）" % " ｜ ".join("%s %d" % (k, counts[k]) for k in KEYS if counts[k]))
     if update:
+        # 只更新跑过的集合，没跑的必须原样保留（--only + --update 曾把其余集合整体删掉）
         merged = {s["name"]: s for s in load_sets()}
         for s in changed:
             merged[s["name"]] = s
-        save_sets([merged[s["name"]] for s in sets])
+        save_sets(list(merged.values()))
     print("\n结果：通过 %d ｜ 失败 %d" % (npass, nfail))
     return 0 if nfail == 0 else 1
 

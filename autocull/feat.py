@@ -156,31 +156,63 @@ def extract_one(path, base=None):
     return _clause(out)
 
 
-def run(paths, out_path, resume=True, base=None):
+def _done_names(out_path):
+    """已完成的文件名（**失败行不算**，否则续跑永远跳过它 —— D-089 北京批 1451 张）。"""
     done = set()
-    if resume and os.path.exists(out_path):
-        for line in open(out_path, encoding="utf-8"):
-            try:
-                done.add(json.loads(line)["filename"])
-            except Exception:
-                pass
+    if not os.path.exists(out_path):
+        return done
+    for line in open(out_path, encoding="utf-8"):
+        try:
+            r = json.loads(line)
+            if r.get("error"):
+                continue
+            done.add(r["filename"])
+        except Exception:
+            pass
+    return done
+
+
+def run(paths, out_path, resume=True, base=None):
+    done = _done_names(out_path) if resume else set()
     def _nm(p):
         return (os.path.relpath(p, base).replace(os.sep, "/") if base
                 else os.path.basename(p))
     todo = [p for p in paths if _nm(p) not in done]
     print("extract: 总 %d，已做 %d，待做 %d" % (len(paths), len(done), len(todo)), flush=True)
     n_err = 0
+    consec = 0
     t0 = time.time()
     with open(out_path, "a", encoding="utf-8") as f:
         for i, p in enumerate(todo, 1):
-            try:
-                r = extract_one(p, base=base)
-            except Exception as e:
-                n_err += 1
-                r = dict(filename=_nm(p), error=str(e)[:200])
-                print("  ERR", os.path.basename(p), str(e)[:120], flush=True)
+            r = None
+            for attempt in (1, 2, 3):
+                try:
+                    r = extract_one(p, base=base)
+                    consec = 0
+                    break
+                except Exception as e:
+                    msg = str(e)
+                    # 北京批 1451 张连续 CUDA 700（illegal memory access）：
+                    # 上下文一崩，后面每张都报同样的错，不重建会话就一路空转到结束（D-089）。
+                    hard = ("CUDA failure" in msg) or ("cudaError" in msg) or ("onnxruntime" in msg.lower())
+                    if hard and attempt == 1:
+                        print("  ⚠ 引擎异常，重建会话后重试 %s：%s" % (os.path.basename(p), msg[:80]), flush=True)
+                        FACES.reset()
+                        continue
+                    if hard and attempt == 2:
+                        print("  ⚠ GPU 仍失败 → 本张起改用 CPU 跑完剩余", flush=True)
+                        FACES.use_cpu()
+                        continue
+                    n_err += 1
+                    consec += 1
+                    r = dict(filename=_nm(p), error=msg[:200])
+                    print("  ERR", os.path.basename(p), msg[:120], flush=True)
+                    break
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
+            if consec >= 20:
+                raise RuntimeError(
+                    "连续 %d 张失败（%s）——已保留进度，修好后重跑即可续跑" % (consec, (r.get("error") or "")[:100]))
             if i % 25 == 0 or i == len(todo):
                 el = time.time() - t0
                 print("  %d/%d  %.2f s/张  预计剩余 %.1f min"

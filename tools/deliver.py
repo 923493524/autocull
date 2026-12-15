@@ -26,6 +26,7 @@ OUT = os.environ.get("AUTOCULL_OUT") or os.path.join(ROOT, "out")
 sys.path.insert(0, ROOT)
 
 from autocull import components as C
+from autocull import facerank
 from autocull import tierrank
 from autocull import clusters
 from autocull import penalty as PEN
@@ -215,8 +216,18 @@ def emit_tiers(a, feats, sc, face, atmos):
     # P0″（D-053）：尾罚。只把「明确不合格」的往下压，不给清晰度加分。
     # 必须在这里做：百分位要用**本批排序池**的分布，score_row 单张算不出。
     _pen, _pinfo = PEN.penalize(pool, feats, CFG.PEN)
+    # D-085：排序分掺入"脸好不好看"（眼睛大小 + 脸区锐度 + 全图锐度，池内百分位）。
+    # 用户实测"3★绿 比 4★ 更好看"——E_rank 五官权重压过清晰度，这里给它 30% 的席位。
+    _er = {n: float(sc[n].get("E_rank", sc[n]["E"])) for n in pool}
+    # --face-w：单批把脸尺子权重调高（用户要"眼睛越大越好"的批次用）
+    _fw = float(getattr(a, "face_w", 0) or 0) or float(CFG.FACE.get("w", 0.30))
+    _mix = facerank.blend(feats, pool, _er, _fw)
+    if CFG.FACE.get("enabled", True):
+        print("  [排序] E_rank 与脸尺子按 %.0f:%.0f 混合" % (100 * (1 - _fw), 100 * _fw))
+    for n in pool:
+        sc[n]["E_mix"] = round(_mix[n], 3)
     def _key(n):
-        return -(sc[n].get("E_rank", sc[n]["E"]) + _pen.get(n, 0.0))
+        return -(_mix[n] + _pen.get(n, 0.0))
     pool.sort(key=_key)
     # 分簇：既给限流用，也给"簇内次序"用（必须先于分档）
     lab, cstats = clusters.build(feats, gap_s=CFG.CLUSTER.get("gap_s", 2.0),
@@ -235,7 +246,8 @@ def emit_tiers(a, feats, sc, face, atmos):
     # --visible-pct P：把"可见 30%"整体缩放成 P%（三档按 5:10:15 等比缩放，D-074）
     _T = dict(CFG.TIERS)
     _pv = float(getattr(a, "visible_pct", 0) or 0)
-    if _pv:
+    _simple = bool((getattr(CFG, "SIMPLE", None) or {}).get("enabled", False))
+    if _pv and not _simple:
         _base = sum(_T.values()) or 0.30
         _k = (_pv / 100.0) / _base
         _T = {kk: vv * _k for kk, vv in _T.items()}
@@ -246,30 +258,60 @@ def emit_tiers(a, feats, sc, face, atmos):
     n3 = n4 + int(round(_kept * _T["p5_15"]))
     n2 = n3 + int(round(_kept * _T["p15_30"]))
     band = {}
-    # M5（D-047）：连拍簇限流 —— 一个瞬间在同一档最多 k 张，超出的降一档；
-    # 手选（5★）不在 pool 里，永远不会被削。簇内"哪张最好"测不出（命中率 18.8% ≈ 随机），
-    # 所以只限流、不选优。
     _caps = {} if a.no_cluster_cap else dict(CFG.CLUSTER.get("cap") or {})
     _tkey = {4: "top5", 3: "p5_15", 2: "p15_30"}
     _cnt, capped, cidx, nat = {}, {}, {}, {}
-    for i, n in enumerate(pool):
-        t = 4 if i < n4 else (3 if i < n3 else (2 if i < n2 else 0))
-        nat[n] = t
-        c = lab.get(n)
-        j = _cnt.get(("idx", c), 0) + 1
-        _cnt[("idx", c)] = j
-        cidx[n] = j
-        while t >= 2:
-            k = _caps.get(_tkey[t])
-            if not k or _cnt.get((c, t), 0) < k:
-                break
-            t -= 1
-            capped[n] = True
-        if t < 2:
-            t = 0
-        else:
-            _cnt[(c, t)] = _cnt.get((c, t), 0) + 1
-        band[n] = t
+    _prom = set()
+    if _simple:
+        # D-088：档位 = **全批的百分比**，且每簇名额与簇大小相称（autocull/simple.py）
+        from autocull import simple as _simplemod
+        _cfg = CFG.SIMPLE
+        _tot = max(1, _kept)
+        _p4 = float(getattr(a, "top4_pct", None) or _cfg.get("top4", 0.20) or 0.0)
+        _p3 = float(_cfg.get("band3", 0.20) or 0.0)
+        if _pv and (_p4 + _p3) > 0:
+            # --visible-pct 在四档模式下也必须真的生效（D-092）：
+            # 按 4★:3★ 原比例缩放，使 4★+3★ = 可见比例（40% → 原样 20%+20%）
+            _ks = (_pv / 100.0) / (_p4 + _p3)
+            _p4, _p3 = _p4 * _ks, _p3 * _ks
+            print("  [简化·可见比例] %.0f%% → 4★ 前 %.1f%% ｜ 3★ %.1f–%.1f%%" % (
+                _pv, 100 * _p4, 100 * _p4, 100 * (_p4 + _p3)))
+        _n4 = int(round(_tot * _p4)) if _p4 else n4
+        _n3end = _n4 + (int(round(_tot * _p3)) if _p3 else (n3 - n4))
+        _q = dict(_cfg.get("quota") or {})
+        _qon = bool(_q.get("enabled", True)) and not a.no_cluster_cap
+        band, _bi = _simplemod.bands(pool, lab, _n4, _n3end, _q, enabled=_qon)
+        for n in pool:
+            nat[n] = band[n]
+            cidx[n] = _bi["cidx"].get(n, 0)
+        n4, n3 = _bi["got4"], _bi["got4"] + _bi["got3"]
+        print("  [简化] 目标 4★ = 全批 %.0f%% ≈ %d 张 ｜ 3★ = %.0f–%.0f%% ｜ 实得 4★ %d ｜ 3★ %d"
+              % (100 * _p4, _n4, 100 * _p4, 100 * (_p4 + _p3), _bi["got4"], _bi["got3"]))
+        if _qon:
+            print("  [连拍名额] 每簇上限 = 簇张数 × %.2f（下限 %d、上限 %d）→ 大簇多给、小簇少给"
+                  "（配额补位 %d 张）"
+                  % (float(_q.get("frac", 0.35)), int(_q.get("lo", 1)), int(_q.get("hi", 8)),
+                     _bi["fill4"] + _bi["fill3"]))
+    else:
+        _caps = {} if a.no_cluster_cap else dict(CFG.CLUSTER.get("cap") or {})
+        for i_, n in enumerate(pool):
+            t = 4 if i_ < n4 else (3 if i_ < n3 else (2 if i_ < n2 else 0))
+            nat[n] = t
+            c = lab.get(n)
+            j = _cnt.get(("idx", c), 0) + 1
+            _cnt[("idx", c)] = j
+            cidx[n] = j
+            while t >= 2:
+                k = _caps.get(_tkey[t])
+                if not k or _cnt.get((c, t), 0) < k:
+                    break
+                t -= 1
+                capped[n] = True
+            if t < 2:
+                t = 0
+            else:
+                _cnt[(c, t)] = _cnt.get((c, t), 0) + 1
+            band[n] = t
     if _cut:
         for n in pool[_cut:]:
             band[n] = "cut"
@@ -281,6 +323,8 @@ def emit_tiers(a, feats, sc, face, atmos):
         _dpct = 0.0
     if _dpct is None:
         _dpct = CFG.DEEP.get("pct", 0.0) if CFG.DEEP.get("enabled", True) else 0.0
+    if _simple:
+        _dpct = 0.0          # 简单模式不要深水区（那会多出「2★+蓝」这一组）
     deep = set()
     _tailc = [n for n in pool[_cut or 0:] if band.get(n) == 0]
     if _dpct > 0 and _tailc:
@@ -292,8 +336,11 @@ def emit_tiers(a, feats, sc, face, atmos):
         print("  [尾段精选] 尾段 %d 张取前 %.0f%% = %d 张提到 2★ 并标%s（C1 里筛「2★+%s」看深水区）"
               % (len(_tailc), 100.0 * _dpct, len(deep), CFG.DEEP.get("label", "蓝色"), CFG.DEEP.get("label", "蓝色")))
     # 档内次序（D-061）：档位不动，只在每一档内部再排一次，给"先看哪几张"打标
-    _tm, _tsc, _tinfo = tierrank.marks(
-        feats, {k: v for k, v in band.items() if v != "cut" and k not in deep}, CFG.TIERMARK)
+    if _simple:
+        _tm, _tsc, _tinfo = {}, {}, {}
+    else:
+        _tm, _tsc, _tinfo = tierrank.marks(
+            feats, {k: v for k, v in band.items() if v != "cut" and k not in deep}, CFG.TIERMARK)
     rows = []
     for n in sc:
         if n in picks:
@@ -360,15 +407,15 @@ def emit_tiers(a, feats, sc, face, atmos):
     with open(p, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["filename", "rating", "tier", "rank", "pct", "E_rank", "why", "cluster", "cidx", "pen",
-                    "t_score", "green", "blue"])
-        for n, r, tier in sorted(rows, key=lambda x: (order[x[2]], -(sc[x[0]].get("E_rank", 0)) if x[2] in ("top5", "p5_15", "p15_30") else 0, x[0])):
+                    "t_score", "green", "blue", "E_mix"])
+        for n, r, tier in sorted(rows, key=lambda x: (order[x[2]], -(sc[x[0]].get("E_mix", sc[x[0]].get("E_rank", 0))) if x[2] in ("top5", "p5_15", "p15_30") else 0, x[0])):
             rk = rankof.get(n, -1)
             w.writerow([n, r, tier, rk, round(100.0 * rk / max(1, N), 2) if rk > 0 else "",
                         round(sc[n].get("E_rank", sc[n]["E"]), 1), whyof[n],
                         lab.get(n) or "", cidx.get(n) or "",
                         round(_pen.get(n, 0.0), 1) if _pen.get(n, 0.0) else "",
                         round(_tsc[n], 3) if n in _tsc else "", _tm.get(n, ""),
-                        1 if n in deep else ""])
+                        1 if n in deep else "", round(sc[n].get("E_mix", 0), 3)])
 
     # ---- 报告 ----
     import collections
@@ -395,6 +442,9 @@ def emit_tiers(a, feats, sc, face, atmos):
                       ("deep", "2★ 尾段精选(蓝)", cnt["deep"]),
                       ("reject", "1★ reject", cnt["reject"]), ("atmos", "0★ 氛围", cnt["atmos"]),
                       ("tail", "0★ 尾段", cnt["tail"])):
+        if _simple:
+            lab = {"top5": "4★ 先看", "p5_15": "3★ 接着看", "p15_30": "2★",
+                   "deep": "2★ 深水", "reject": "1★ 建议删", "atmos": "0★ 氛围", "tail": "0★ 其余"}.get(t, lab)
         cum += n
         print("  %-12s %5d 张   累计 %5d" % (lab, n, cum))
     if picks:
@@ -436,6 +486,10 @@ def main():
     ap.add_argument("--union-picks", default="", help="手选清单 CSV（手标必留，D-019）")
     ap.add_argument("--add", default="", help="额外必收清单 CSV（用户圈中的批次边际片）")
     ap.add_argument("--atmos-cap", type=int, default=2, help="氛围通道每个连拍相似组最多留几张（默认 2）")
+    ap.add_argument("--face-w", type=float, default=0.0, dest="face_w",
+                    help="脸尺子权重（0=用 config，用户要\"眼睛越大越好\"时调高，如 0.5）")
+    ap.add_argument("--top4-pct", type=float, default=None, dest="top4_pct",
+                    help="简单模式 4★ 占全批比例（0.20 = 前 20%%）")
     ap.add_argument("--cut-at", type=float, default=0.0,
                     help="目录切点（占排序池比例，0–1）：此线以下直接判 1★ 不要，线上按分层结构分星（D-064）")
     ap.add_argument("--deep-pct", type=float, default=None,

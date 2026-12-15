@@ -9,6 +9,25 @@ import os
 import numpy as np
 
 _APP = None
+_FORCE_CPU = False
+
+
+def reset():
+    """丢掉当前会话，下次 get_app 重建（CUDA 上下文崩了只能靠重建恢复）。"""
+    global _APP
+    _APP = None
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+
+
+def use_cpu():
+    """降级成纯 CPU 跑完剩余（GPU 反复 illegal memory access 时的兜底）。"""
+    global _FORCE_CPU
+    _FORCE_CPU = True
+    reset()
 
 
 def engine():
@@ -42,7 +61,8 @@ def get_app(det=640, providers=None):
     from insightface.app import FaceAnalysis
     root = os.path.expanduser("~/.insightface")
     if providers is None:
-        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        providers = (["CPUExecutionProvider"] if _FORCE_CPU
+                     else ["CUDAExecutionProvider", "CPUExecutionProvider"])
     app = FaceAnalysis(name="buffalo_l", root=root, providers=providers,
                        allowed_modules=["detection", "landmark_2d_106", "recognition"])
     app.prepare(ctx_id=0, det_size=(det, det))

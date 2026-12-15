@@ -33,7 +33,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
-VERSION = "1.4.9"
+VERSION = "1.7.0"
 # C1 中文界面认"绿色"，英文界面认 Green；verify 两种都算对（D-062）
 GREEN_NAMES = ("绿色", "Green", "green")
 BLUE_NAMES = ("蓝色", "Blue", "blue")
@@ -165,7 +165,7 @@ def _run_py(args, out, env_extra=None, tag=""):
     return p.wait()
 
 
-_SKIP_DIRS = ("_cull_out", "review", "sparse", "index", "top30")
+_SKIP_DIRS = ("_cull_out", "review", "sparse", "index", "top30", "精选")
 
 
 def _skip_dir(name):
@@ -440,7 +440,7 @@ def subject_ratio(shoot):
 
 # ---------------------------------------------------------------- score
 def do_score(shoot, out, picks="", force=False, scene="", no_cap=False, cut_at=0.0,
-             visible_pct=0.0):
+             visible_pct=0.0, face_w=0.0, top4_pct=0.0):
     fp = f_feat(shoot)
     if not os.path.exists(fp):
         out("✗ 还没有特征文件，先跑 extract")
@@ -474,6 +474,10 @@ def do_score(shoot, out, picks="", force=False, scene="", no_cap=False, cut_at=0
         args += ["--cut-at", "%.4f" % cut_at]
     if visible_pct:
         args += ["--visible-pct", "%.2f" % float(visible_pct)]
+    if face_w:
+        args += ["--face-w", "%.2f" % float(face_w)]
+    if top4_pct:
+        args += ["--top4-pct", "%.3f" % float(top4_pct)]
     t0 = time.time()
     rc = _run_py(args, out, env_extra={"AUTOCULL_FEAT": fp, "AUTOCULL_OUT": bdir(shoot)},
                  tag="deliver.py (分层)")
@@ -774,7 +778,8 @@ def do_state(shoot, out=print):
 # ---------------------------------------------------------------- run
 def do_run(shoot, out, picks="", apply_xmp=False, yes=False, force=False, strip_old=False,
            cut_at=0.0, force_nonhuman=False,
-           scene="auto", no_cap=False, visible_pct=0.0, recurse=False):
+           scene="auto", no_cap=False, visible_pct=0.0, recurse=False,
+           face_w=0.0, top4_pct=0.0):
     st = load_state(shoot)
     steps = st.get("steps", {})
     recurse = bool(recurse or state_recurse(st))
@@ -818,7 +823,8 @@ def do_run(shoot, out, picks="", apply_xmp=False, yes=False, force=False, strip_
     if force or not steps.get("score", {}).get("ok"):
         out("\n[2/3] 打分与分层")
         rc = do_score(shoot, out, picks=picks, force=force, scene=scene_name, no_cap=no_cap,
-                      cut_at=cut_at, visible_pct=visible_pct)
+                      cut_at=cut_at, visible_pct=visible_pct, face_w=face_w,
+                      top4_pct=top4_pct)
         if rc != 0:
             return rc
     else:
@@ -866,6 +872,10 @@ def main(argv=None):
                        help="关掉连拍簇限流（M5）：默认一个瞬间在同一档最多 2/3/4 张")
         p.add_argument("--visible-pct", type=float, default=0.0, dest="visible_pct",
                        help="可见比例（%%）：10/20/30/40/50，三档按 5:10:15 等比缩放（D-074）")
+        p.add_argument("--face-w", type=float, default=0.0, dest="face_w",
+                       help="脸尺子权重（0=用 config；\"眼睛越大越好\"的批次可用 0.5）")
+        p.add_argument("--top4-pct", type=float, default=0.0, dest="top4_pct",
+                       help="简单模式 4★ 占全批比例（0.20 = 前 20%%）")
         p.add_argument("--cut-at", type=float, default=0.0, dest="cut_at",
                        help="目录切点：占排序池比例（0–1），此线以下判 1★（D-064）")
         p.add_argument("--recurse", action="store_true",
@@ -882,7 +892,7 @@ def main(argv=None):
 
     mo = sub.add_parser("moveout", help="把前 30%% 搬进新文件夹（给不用 C1 的人，D-071）")
     mo.add_argument("shoot", help="批次目录（照片所在目录）")
-    mo.add_argument("--dest", default="", help="目标文件夹（默认 <批次>/_cull_out/top30）")
+    mo.add_argument("--dest", default="", help="目标文件夹（默认 <批次>/_cull_out/精选）")
     mo.add_argument("--tiers", default="", help="分层表（默认批次自带的 tiers.csv）")
     mo.add_argument("--copy", action="store_true", help="复制而不是移动（原片留在原地）")
     mo.add_argument("--flat", action="store_true", help="不按档分子目录，全部平铺")
@@ -893,6 +903,11 @@ def main(argv=None):
     c.add_argument("shoot", help="批次目录（照片所在目录）")
     c.add_argument("--labels", required=True, help="你的改判标签 CSV（filename + old_star/new_star 或 y_user）")
     c.add_argument("--old-tiers", default="", help="旧分层表（缺省用 tiers_prev.csv）")
+
+    tn = sub.add_parser("tune", help="用手选标签量一量排序/分档效率，并给出边界建议（D-090）")
+    tn.add_argument("shoot", help="批次目录（照片所在目录）")
+    tn.add_argument("--labels", required=True, help="手选标签 CSV（filename + y_keep/y_user/...）")
+    tn.add_argument("--ks", default="", help="逗号分隔的 K（默认按池 5%%/10%%/15%%/20%%/25%%/30%%/40%%）")
 
     b = sub.add_parser("budget", help="你愿意看多少张 → 能覆盖多少要的片（D-063）")
     b.add_argument("shoot", help="批次目录（照片所在目录）")
@@ -939,6 +954,11 @@ def main(argv=None):
     if a.cmd == "compare":
         from autocull import compare as _cmp
         return _cmp.run(shoot_abs(a.shoot), a.labels, a.old_tiers)
+
+    if a.cmd == "tune":
+        from autocull import tune as _tune
+        _ks = [int(x) for x in a.ks.split(",") if x.strip()] if a.ks else None
+        return _tune.run(shoot_abs(a.shoot), a.labels, ks=_ks)
 
     if a.cmd == "budget":
         from autocull import budget as _bud
@@ -987,7 +1007,9 @@ def main(argv=None):
             return do_score(shoot, out, picks=a.picks, force=a.force, scene=sc,
                             no_cap=getattr(a, "no_cluster_cap", False),
                             cut_at=getattr(a, "cut_at", 0.0) or 0.0,
-                            visible_pct=getattr(a, "visible_pct", 0.0) or 0.0)
+                            visible_pct=getattr(a, "visible_pct", 0.0) or 0.0,
+                            face_w=getattr(a, "face_w", 0.0) or 0.0,
+                            top4_pct=getattr(a, "top4_pct", 0.0) or 0.0)
         if a.cmd == "apply":
             return do_apply(shoot, out, yes=a.yes, strip_old=a.strip_old,
                             force_nonhuman=getattr(a, "force_nonhuman", False))

@@ -1,8 +1,8 @@
 # AutoCull — bulk photo culling that sorts, not decides
 
 [中文](README.md) ｜ For shoots with hundreds to tens of thousands of frames: **remove the clearly
-unusable ones with an explicit reason, then tier the rest by how likely you are to want them**, so a
-human only looks at the top 30%.
+unusable ones with an explicit reason, then rank the rest by face quality and sharpness into four
+tiers**, so a human only looks at the top 40%.
 
 *No photo is deleted, moved or renamed.* Two delivery modes: write star ratings into alongside
 `.xmp` files (Capture One / Lightroom / Bridge — backed up first, one-command rollback), or copy/move
@@ -24,19 +24,21 @@ models (~40 MB) on first use. From source: `pip install -r requirements.txt && p
 2. **Excludes** (1★) only frames with a defensible reason: backlit silhouette, blown-out face,
    LED-screen wash-out, whole-frame defocus, motion blur, no usable subject. Each carries a
    human-readable reason.
-3. **Ranks and tiers** survivors with batch-relative scores (in-cluster reorder, tail penalty,
-   burst capping) into the top 5% / 5–15% / 15–30% bands.
+3. **Ranks and tiers** survivors with a face-quality score (eye size, features, face sharpness) plus
+   global sharpness, with burst capping, in-cluster reorder and a tail penalty, into the 4★ / 3★ bands.
 4. **Delivers** either as star ratings (surgical XMP merge — existing `crs:*` adjustments and
    previous tools' tags survive) or as a folder of the top N%.
 
-| Stars | Meaning | Color |
-|---|---|---|
-| 5★ | your manual must-keeps (optional `--picks`) | — |
-| 4★ | ranking top 5% — look first | — |
-| 3★ | 5–15% | green on the best 40% of the tier |
-| 2★ | 15–30% shortlist; **blue** = bonus picks recovered from the tail | green / blue |
-| 1★ | excluded, with a reason in the report | — |
-| 0★ | below 30% and the no-subject channel | — |
+| Stars | Meaning |
+|---|---|
+| 4★ | ranking top 20% — look first |
+| 3★ | 20–40% — keep looking |
+| 1★ | excluded, with a reason in the `why` column |
+| 0★ | the remaining ~60% — skip |
+
+How much you look at is a dial: `20% = 10+10` · `30% = 15+15` · **`40% = 20+20` (default)** · `50% = 25+25`.
+Changing it moves the cut line only, never the order. Set `SIMPLE.enabled = False` in `autocull/config.py`
+to get the older multi-tier mode with green/blue labels back.
 
 ## Install
 
@@ -55,9 +57,9 @@ Inputs: `ARW / CR2 / CR3 / NEF / DNG` and other RAWs (via embedded preview), plu
 ## Use
 
 ```bash
-python -m autocull run    "D:/PHOTO/<batch>" --scene auto --visible-pct 30   # dry run, writes nothing
+python -m autocull run    "D:/PHOTO/<batch>" --scene auto                     # dry run, writes nothing
 python -m autocull apply  "D:/PHOTO/<batch>" --yes                          # stars into .xmp
-python -m autocull moveout "D:/PHOTO/<batch>" --yes                          # or: top 30% into a folder
+python -m autocull moveout "D:/PHOTO/<batch>" --yes                          # or: top 40% into a folder
 python -m autocull verify "D:/PHOTO/<batch>"
 python -m autocull rollback "D:/PHOTO/<batch>" --yes
 ```
@@ -70,11 +72,12 @@ travels with it.
 
 ## How to actually save time
 
-Do not review from 4★ down to 0★. Look at the **green-labelled** frames first (roughly 10–15% of the
-batch, covering 33–54% of what you'd keep), then widen to whole tiers, then raise `--visible-pct` —
-re-tiering takes seconds and never re-extracts.
+Review in star order and stop when you have enough: 4★ (top 20%) first, then 3★ (20–40%), then raise
+`--visible-pct` and re-tier if you need more — re-tiering takes seconds and never re-extracts.
+Spot-check 1★ (every frame carries a reason) and delete them yourself.
 
-Tiers are a **ranking**, not a verdict: inside a tier only the green labels tell you the order.
+Tiers are a **ranking**, not a verdict. Inside a burst (near-identical frames) bigger bursts get
+proportionally more slots, so one burst never fills a tier.
 
 ## Tests (no real photos needed)
 
@@ -90,16 +93,16 @@ python tests/smoke_e2e.py         # 12 synthetic JPEGs → run → apply → ver
 |---|---|
 | Throughput | 0.35 s/frame GPU · 0.40 s/frame CPU (≈1 h for 10,000) |
 | Exclusion precision | 244/244 confirmed on a human second pass |
-| Median hand-pick position | ~15% of the batch instead of 50% (≈3×) |
-| Looking at 30% | covers ~60% of the frames you'd keep |
+| Median hand-pick position | ~15–33% of the batch instead of 50% |
+| Looking at the top 40% | covers ~45–100% of the frames you'd keep (varies by shoot) |
 
 ## Limits
 
 - **Human-centric.** Landscapes/architecture/product fall into a reduced no-subject channel; `run`
   warns below 60% usable faces and `apply` refuses below 35% (`--force-nonhuman` overrides).
 - **Tiers are batch-local percentiles**, not absolute quality; two shoots are not comparable.
-- **No signal in the tail** — 75 features tested, the ordering is dead below ~30%; the only lever is
-  the visible band width.
+- **No signal in the tail** — 75 features tested, the ordering is dead below ~40%; the only lever is
+  the visible percentage.
 - Windows-first; the engine should run elsewhere but is untested there.
 
 ## License
