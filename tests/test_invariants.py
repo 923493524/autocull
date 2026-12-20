@@ -266,7 +266,7 @@ check("缺一半量仍给值", len(_FR.score({"a.ARW": {"f_eye_px": 50}, "b.ARW"
 check("空池不炸", _FR.score(_fx, []) == {})
 from autocull import config as _CFG
 check("配置默认 4★/3★/2★ 都标绿", tuple(_CFG.TIERMARK["ratings"]) == (4, 3, 2), _CFG.TIERMARK)
-check("脸尺子默认权重 0.30", abs(float(_CFG.FACE["w"]) - 0.30) < 1e-9, _CFG.FACE)
+check("脸尺子默认权重 0.50", abs(float(_CFG.FACE["w"]) - 0.50) < 1e-9, _CFG.FACE)
 
 print("[T16] 续跑的已完成集合（feat._done_names）：失败行不算完成")
 import json
