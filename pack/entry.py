@@ -115,7 +115,8 @@ def run_cli(args):
     if not args:
         return 2
     if args[0] in ("-V", "--version"):
-        print("autocull-tool %s" % cli.VERSION)
+        _exe = os.path.basename(sys.executable).rsplit(".", 1)[0]
+        print("%s %s" % (_exe or "autocull-tool", cli.VERSION))
         return 0
     shoot = args[0]
     rest = args[1:]
